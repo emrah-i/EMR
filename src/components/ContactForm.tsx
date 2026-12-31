@@ -1,5 +1,6 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { siteConfig } from '../config'
+import { loadTurnstile } from '../turnstile'
 
 type FormStatus = 'idle' | 'submitting' | 'success' | 'error'
 
@@ -33,6 +34,49 @@ export function ContactForm() {
   const [fields, setFields] = useState<ContactFields>(initialFields)
   const [status, setStatus] = useState<FormStatus>('idle')
   const [statusMessage, setStatusMessage] = useState('')
+  const [token, setToken] = useState('')
+  const [verificationFailed, setVerificationFailed] = useState(false)
+  const verificationRef = useRef<HTMLDivElement>(null)
+  const widgetRef = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    let active = true
+
+    loadTurnstile()
+      .then((turnstile) => {
+        if (!active || !verificationRef.current) return
+        widgetRef.current = turnstile.render(verificationRef.current, {
+          sitekey: siteConfig.turnstileSiteKey,
+          action: 'contact',
+          size: 'flexible',
+          theme: 'light',
+          callback: (value) => {
+            setToken(value)
+            setVerificationFailed(false)
+          },
+          'error-callback': () => {
+            setToken('')
+            setVerificationFailed(true)
+          },
+          'expired-callback': () => setToken(''),
+        })
+      })
+      .catch(() => {
+        if (active) setVerificationFailed(true)
+      })
+
+    return () => {
+      active = false
+      if (widgetRef.current) window.turnstile?.remove(widgetRef.current)
+      widgetRef.current = undefined
+    }
+  }, [])
+
+  // Each token works once, so every attempt needs a new one.
+  const resetVerification = () => {
+    setToken('')
+    if (widgetRef.current) window.turnstile?.reset(widgetRef.current)
+  }
 
   const updateField = (field: keyof ContactFields, value: string) => {
     setFields((current) => ({ ...current, [field]: value }))
@@ -58,6 +102,16 @@ export function ContactForm() {
       return
     }
 
+    if (!token) {
+      setStatus('error')
+      setStatusMessage(
+        verificationFailed
+          ? `The security check did not load. Please refresh the page or email ${siteConfig.email}.`
+          : 'Please complete the security check, then send your message again.',
+      )
+      return
+    }
+
     setStatus('submitting')
     setStatusMessage('Sending your message…')
 
@@ -73,6 +127,7 @@ export function ContactForm() {
           inquiryType: fields.inquiryType,
           message: fields.message.trim(),
           website: fields.website.trim(),
+          token,
         }),
       })
 
@@ -86,6 +141,8 @@ export function ContactForm() {
     } catch {
       setStatus('error')
       setStatusMessage('We could not send your message. Please try again or contact us by email.')
+    } finally {
+      resetVerification()
     }
   }
 
@@ -193,6 +250,8 @@ export function ContactForm() {
           required
         />
       </div>
+
+      <div className={fieldClasses} ref={verificationRef} />
 
       <div className="flex items-center justify-between gap-4 max-[520px]:flex-col max-[520px]:items-stretch">
         <p

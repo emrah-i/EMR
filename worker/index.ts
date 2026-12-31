@@ -1,6 +1,7 @@
 interface Env {
   ASSETS: Fetcher
   RESEND_API_KEY?: string
+  TURNSTILE_SECRET_KEY?: string
 }
 
 type ContactPayload = {
@@ -20,6 +21,7 @@ const inquiryTypes = new Set([
   'General Inquiry',
 ])
 
+const siteverifyEndpoint = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
 const resendEndpoint = 'https://api.resend.com/emails'
 const contactEmail = 'sales@emrcommerce.co'
 const contactSender = `EMR Commerce <${contactEmail}>`
@@ -93,6 +95,30 @@ function normalizePayload(value: Record<string, unknown>): ContactPayload | null
   return payload
 }
 
+async function verifyTurnstile(token: unknown, secret: string, hostname: string) {
+  if (typeof token !== 'string' || !token || token.length > 2048) return false
+
+  try {
+    const response = await fetch(siteverifyEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret, response: token }),
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!response.ok) return false
+
+    const result: unknown = await response.json()
+    return (
+      isRecord(result) &&
+      result.success === true &&
+      result.action === 'contact' &&
+      result.hostname === hostname
+    )
+  } catch {
+    return false
+  }
+}
+
 async function handleContact(request: Request, env: Env, requestId: string) {
   if (!request.headers.get('Content-Type')?.toLowerCase().includes('application/json')) {
     return contactResponse({ error: 'Content-Type must be application/json.' }, 415, requestId)
@@ -144,11 +170,20 @@ async function handleContact(request: Request, env: Env, requestId: string) {
     return contactResponse({ error: 'Please select a valid inquiry type.' }, 400, requestId)
   }
 
-  if (!env.RESEND_API_KEY) {
-    console.error('Contact email is not configured.', { requestId })
+  if (!env.RESEND_API_KEY || !env.TURNSTILE_SECRET_KEY) {
+    console.error('Contact form is not configured.', { requestId })
     return contactResponse(
       { error: 'Email delivery is temporarily unavailable.' },
       503,
+      requestId,
+    )
+  }
+
+  const hostname = new URL(request.url).hostname
+  if (!(await verifyTurnstile(body.token, env.TURNSTILE_SECRET_KEY, hostname))) {
+    return contactResponse(
+      { error: 'Please complete the security check and try again.' },
+      403,
       requestId,
     )
   }

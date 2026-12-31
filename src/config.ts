@@ -9,6 +9,7 @@ export const siteConfig = {
     '6:00 AM–5:00 PM PST',
   ],
   contactFormEndpoint: import.meta.env.VITE_CONTACT_FORM_ENDPOINT?.trim() || '/api/contact',
+  turnstileSiteKey: '0x4AAAAAAHKc2-C9UDizxvjf',
   socialUrls: {
     linkedin: 'https://www.linkedin.com/company/emr-commerce/',
   },
